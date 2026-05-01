@@ -1,0 +1,45 @@
+---
+- name: Deploy hello app on EKS
+  hosts: local
+  gather_facts: false
+  vars:
+    project_root: "{{ playbook_dir }}/.."
+    k8s_dir: "{{ project_root }}/k8s"
+    image_name: "{{ lookup('env', 'HELLO_IMAGE') }}"
+
+  tasks:
+    - name: Validate image variable
+      ansible.builtin.fail:
+        msg: "HELLO_IMAGE est vide. Export HELLO_IMAGE avant d'exécuter ce playbook."
+      when: image_name | length == 0
+
+    - name: Create namespace
+      kubernetes.core.k8s:
+        state: present
+        src: "{{ k8s_dir }}/namespace.yaml"
+
+    - name: Render deployment manifest with image
+      ansible.builtin.copy:
+        src: "{{ k8s_dir }}/deployment.yaml"
+        dest: "/tmp/deployment.rendered.yaml"
+        mode: "0644"
+
+    - name: Inject image into deployment
+      ansible.builtin.replace:
+        path: "/tmp/deployment.rendered.yaml"
+        regexp: "__IMAGE__"
+        replace: "{{ image_name }}"
+
+    - name: Apply deployment
+      kubernetes.core.k8s:
+        state: present
+        src: "/tmp/deployment.rendered.yaml"
+
+    - name: Apply service
+      kubernetes.core.k8s:
+        state: present
+        src: "{{ k8s_dir }}/service.yaml"
+
+    - name: Wait for deployment rollout
+      ansible.builtin.command: kubectl -n hello rollout status deploy/hello-app --timeout=180s
+      changed_when: false
